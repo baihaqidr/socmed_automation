@@ -620,7 +620,7 @@ try:
         for _aid, _plist in _init_cache.items():
             if isinstance(_plist, list) and len(_plist) > 0:
                 _POSTS_CACHE[str(_aid)] = _plist
-                _POSTS_CACHE_TIME[str(_aid)] = time.time()
+                _POSTS_CACHE_TIME[str(_aid)] = 0
                 print(f"[POSTS CACHE] Pre-loaded {len(_plist)} posts for account {_aid}")
 except Exception as _e:
     print(f"[POSTS CACHE INIT ERROR] {_e}")
@@ -635,7 +635,7 @@ def get_all_posts(limit=100, target_id=None):
     file_cached = load_posts_from_file_cache(acc_id)
     if acc_id not in _POSTS_CACHE or len(_POSTS_CACHE.get(acc_id, [])) < len(file_cached):
         _POSTS_CACHE[acc_id] = file_cached
-        _POSTS_CACHE_TIME[acc_id] = now
+        _POSTS_CACHE_TIME[acc_id] = 0
     
     # Return cache early if freshly verified within 90s and has posts
     if acc_id in _POSTS_CACHE and len(_POSTS_CACHE[acc_id]) > 0 and (now - _POSTS_CACHE_TIME.get(acc_id, 0)) < 90:
