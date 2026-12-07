@@ -195,10 +195,12 @@ async function switchUserAccount(email) {
       body: JSON.stringify({ email })
     });
     const data = await res.json();
-    if (data.status === 'success') {
+    if (res.ok && data.status === 'success') {
       showToast(`Beralih ke workspace: ${email}`, 'success');
       document.getElementById('gmail-dropdown-menu')?.classList.remove('active');
       loadUserProfiles();
+    } else {
+      showToast(data.error || 'Gagal beralih workspace.', 'error');
     }
   } catch (err) {
     showToast('Gagal beralih workspace.', 'error');
@@ -272,7 +274,7 @@ async function switchInstagramAccount(accountId, username) {
       body: JSON.stringify({ account_id: accountId })
     });
     const data = await res.json();
-    if (data.status === 'success') {
+    if (res.ok && data.status === 'success') {
       showToast(`Akun Instagram aktif beralih ke: @${username}`, 'success');
       document.getElementById('ig-dropdown-menu')?.classList.remove('active');
       
@@ -284,6 +286,8 @@ async function switchInstagramAccount(accountId, username) {
       const activeTab = document.querySelector('.tab-view.active')?.id;
       if (activeTab === 'tab-postrules') loadPostRulesView();
       if (activeTab === 'tab-inbox') loadInboxComments();
+    } else {
+      showToast(data.error || 'Gagal beralih akun Instagram.', 'error');
     }
   } catch (err) {
     showToast('Gagal beralih akun Instagram.', 'error');

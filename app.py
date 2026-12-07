@@ -1,4 +1,4 @@
-from flask import Flask, render_template, jsonify, request, Response, send_file, redirect
+from flask import Flask, render_template, jsonify, request, Response, send_file, redirect, has_request_context
 import requests
 import json
 import time
@@ -62,6 +62,8 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 RULES_FILE = "rules.json"
 REPLIED_COMMENTS_FILE = "replied_comments.json"
 POST_RULES_FILE = "post_rules.json"
+APP_SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_settings.json")
+_LOCAL_APP_SETTINGS = {}
 
 # Multi-Account Registry
 KNOWN_INSTAGRAM_ACCOUNTS = [
@@ -80,40 +82,87 @@ KNOWN_GMAIL_USERS = [
 # ==========================================
 # DATABASE HELPER FUNCTIONS (SUPABASE + FALLBACK)
 # ==========================================
+def _load_local_app_settings():
+    """Load app settings from local JSON file (or /tmp fallback on read-only FS)."""
+    global _LOCAL_APP_SETTINGS
+    for path in (APP_SETTINGS_FILE, os.path.join(tempfile.gettempdir(), "app_settings.json")):
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    _LOCAL_APP_SETTINGS.update(data)
+                    return _LOCAL_APP_SETTINGS
+            except Exception:
+                pass
+    return _LOCAL_APP_SETTINGS
+
+
+def _save_local_app_settings():
+    """Persist local app settings to JSON file (best effort)."""
+    for path in (APP_SETTINGS_FILE, os.path.join(tempfile.gettempdir(), "app_settings.json")):
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(_LOCAL_APP_SETTINGS, f, indent=2)
+            return True
+        except Exception:
+            continue
+    return False
+
+
+_load_local_app_settings()
+
+
 def get_app_setting(setting_key, default_val=""):
-    """Get setting value from Supabase app_settings table."""
+    """Get setting value from Supabase app_settings table with local fallback."""
     if supabase_client:
         try:
             res = supabase_client.table("app_settings").select("value").eq("key", setting_key).execute()
             if res.data:
-                return res.data[0]["value"]
+                val = res.data[0]["value"]
+                _LOCAL_APP_SETTINGS[setting_key] = val
+                return val
         except Exception:
             pass
+    if setting_key in _LOCAL_APP_SETTINGS and _LOCAL_APP_SETTINGS[setting_key] != "":
+        return _LOCAL_APP_SETTINGS[setting_key]
     return default_val
 
 
 def set_app_setting(setting_key, setting_val):
-    """Save setting value to Supabase app_settings table."""
+    """Save setting value to Supabase app_settings table with local fallback."""
+    val_str = str(setting_val)
+    _LOCAL_APP_SETTINGS[setting_key] = val_str
+    local_saved = _save_local_app_settings()
+
     if supabase_client:
         try:
             supabase_client.table("app_settings").upsert({
                 "key": setting_key,
-                "value": str(setting_val)
+                "value": val_str
             }, on_conflict="key").execute()
             return True
         except Exception as e:
             print(f"[SUPABASE ERROR] set_app_setting failed: {e}")
-    return False
+    return True if (local_saved or setting_key in _LOCAL_APP_SETTINGS) else False
 
 
 def get_active_account_id():
-    """Get currently active Instagram Account ID."""
+    """Get currently active Instagram Account ID (cookie -> Supabase/local -> default)."""
+    if has_request_context():
+        cookie_id = (request.cookies.get("active_account_id") or "").strip()
+        if cookie_id:
+            return cookie_id
     active_id = get_app_setting("INSTAGRAM_ACCOUNT_ID", INSTAGRAM_ACCOUNT_ID)
     return active_id or INSTAGRAM_ACCOUNT_ID
 
 
 def get_active_user_email():
-    """Get currently active Gmail / User Workspace."""
+    """Get currently active Gmail / User Workspace (cookie -> Supabase/local -> default)."""
+    if has_request_context():
+        cookie_email = (request.cookies.get("active_user_email") or "").strip()
+        if cookie_email:
+            return cookie_email
     active_email = get_app_setting("ACTIVE_USER_EMAIL", "baihaqidr@gmail.com")
     return active_email or "baihaqidr@gmail.com"
 
@@ -1318,16 +1367,18 @@ def api_switch_account():
     if not account_id:
         return jsonify({"error": "Missing account_id"}), 400
         
-    # Save to Supabase app_settings
+    # Save to Supabase app_settings + local fallback + browser cookie
     set_app_setting("INSTAGRAM_ACCOUNT_ID", account_id)
     info = get_account_info(target_id=account_id)
     
-    return jsonify({
+    resp = jsonify({
         "status": "success",
         "active_account_id": account_id,
         "username": info.get("username", "unknown"),
         "media_count": info.get("media_count", 0)
     })
+    resp.set_cookie("active_account_id", account_id, max_age=86400 * 30, samesite="Lax")
+    return resp
 
 
 @app.route('/api/user-profiles')
@@ -1356,10 +1407,12 @@ def api_switch_user():
         return jsonify({"error": "Missing email"}), 400
         
     set_app_setting("ACTIVE_USER_EMAIL", email)
-    return jsonify({
+    resp = jsonify({
         "status": "success",
         "active_email": email
     })
+    resp.set_cookie("active_user_email", email, max_age=86400 * 30, samesite="Lax")
+    return resp
 
 
 @app.route('/api/og-image')
